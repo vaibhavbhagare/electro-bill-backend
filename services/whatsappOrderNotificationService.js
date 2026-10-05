@@ -8,7 +8,10 @@ const {
   ORDER_NOTIFICATION_EVENT_AUDIENCE,
   WHATSAPP_ORDER_OPS_DB_ROLES,
   STORE_DISPLAY_NAME_CACHE_TTL_MS,
+  CUSTOMER_IMPORTANT_STATUSES,
 } = require("../constants/whatsappOrderNotifications");
+
+const CUSTOMER_IMPORTANT_STATUS_SET = new Set(CUSTOMER_IMPORTANT_STATUSES);
 
 let twilioClient;
 let cachedStoreDisplayName = null;
@@ -226,12 +229,17 @@ const eventToStatusKey = (eventId, order) => {
 };
 
 const notifyCustomerByStatus = async (order, statusKey, options = {}, trace = "") => {
+  const key = normalizeStatusKey(statusKey);
+  if (!CUSTOMER_IMPORTANT_STATUS_SET.has(key)) {
+    console.log(`[order WhatsApp] [customer] [${trace}] skip non-important status=${key}`);
+    return { skipped: true, reason: "non_important_status" };
+  }
   const phone = customerPhone(order);
   if (!phone) {
     console.warn(`[order WhatsApp] [customer] [${trace}] no customer phone`);
     return { skipped: true, reason: "no_customer_phone" };
   }
-  const payload = await buildCustomerPayload(order, statusKey, options);
+  const payload = await buildCustomerPayload(order, key, options);
   return sendWhatsAppTemplate(phone, resolveContentSid("customer"), payload, {
     audience: "customer",
     trace,
