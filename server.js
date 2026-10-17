@@ -101,6 +101,7 @@ const startServer = async () => {
     const aiProxyRoutes = require("./routes/aiProxyRoutes");
     const otpValidationRoutes = require("./routes/otpValidationRoutes");
     const messageReminderRoutes = require("./routes/messageReminderRoutes");
+    const productGroupRoutes = require("./routes/productGroupRoutes");
 
     // 🛒 Register routes
     app.use("/api/users", userRoutes);
@@ -117,6 +118,7 @@ const startServer = async () => {
     app.use("/api/ai", aiProxyRoutes);
     app.use("/api/otp", otpValidationRoutes);
     app.use("/api/message-reminders", messageReminderRoutes);
+    app.use("/api/product-groups", productGroupRoutes);
 
     // 🖼️ Image upload route (dev/local only)
     const isLocalOrDev = ["development", "local", "dev"].includes(

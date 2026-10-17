@@ -1,7 +1,60 @@
 const Product = require("../models/Product");
+const ProductGroup = require("../models/ProductGroup");
 const Category = require("../models/Category");
 const ProductStats = require("../models/ProductStats");
 const Order = require("../models/Order");
+
+const activeStoreProduct = {
+  $or: [{ deletedAt: null }, { deletedAt: { $exists: false } }],
+  isActive: { $ne: false },
+};
+
+async function loadPackOptions(productId) {
+  const group = await ProductGroup.findOne({
+    $or: [{ mainProduct: productId }, { "members.product": productId }],
+  }).lean();
+  if (!group) return [];
+
+  const slots = [
+    {
+      productId: group.mainProduct,
+      packLabel: group.mainPackLabel,
+      isPrimary: true,
+    },
+    ...(group.members || []).map((member) => ({
+      productId: member.product,
+      packLabel: member.packLabel,
+      isPrimary: false,
+    })),
+  ];
+
+  const products = await Product.find({
+    _id: { $in: slots.map((slot) => slot.productId) },
+    ...activeStoreProduct,
+  })
+    .select("name secondName sellingPrice1 mrp stock hasImage")
+    .lean();
+  const byId = new Map(products.map((product) => [String(product._id), product]));
+
+  return slots
+    .map((slot) => {
+      const product = byId.get(String(slot.productId));
+      if (!product) return null;
+      return {
+        productId: String(product._id),
+        packLabel: String(slot.packLabel || product.name || "").trim(),
+        name: product.name,
+        secondName: product.secondName || "",
+        sellingPrice1: product.sellingPrice1,
+        mrp: product.mrp,
+        stock: product.stock,
+        hasImage: Boolean(product.hasImage),
+        isPrimary: slot.isPrimary,
+        isCurrent: String(product._id) === String(productId),
+      };
+    })
+    .filter(Boolean);
+}
 
 // Public API - Get products with advanced search and filtering
 const getProducts = async (req, res) => {
@@ -239,6 +292,15 @@ const getProductById = async (req, res) => {
         product.secondName ||
         "Product description not available",
     };
+
+    try {
+      const packOptions = await loadPackOptions(product._id);
+      if (packOptions.length > 1) {
+        productWithDiscount.packOptions = packOptions;
+      }
+    } catch (packError) {
+      console.error("pack options failed:", packError?.message || packError);
+    }
 
     res.json({
       success: true,

@@ -1,4 +1,5 @@
 const Product = require("../models/Product");
+const ProductGroup = require("../models/ProductGroup");
 const Category = require("../models/Category");
 const ProductStats = require("../models/ProductStats");
 const mongoose = require("mongoose");
@@ -8,6 +9,37 @@ const {
   permanentDeleteById,
   permanentDeleteMany,
 } = require("../services/permanentDeleteService");
+const {
+  applyPricesForMainProduct,
+  detachProductFromGroups,
+} = require("../services/productGroupPricing");
+
+const GROUP_PRICE_FIELDS = [
+  "mrp",
+  "purchasePrice",
+  "sellingPrice1",
+  "sellingPrice2",
+];
+
+async function sendProduct(res, product, req) {
+  const priceTouched = GROUP_PRICE_FIELDS.some((field) =>
+    Object.prototype.hasOwnProperty.call(req.body || {}, field),
+  );
+  const body = product.toObject();
+  if (!priceTouched) return res.json(body);
+
+  try {
+    const groupPriceUpdate = await applyPricesForMainProduct(
+      product._id,
+      req.user?.userName,
+    );
+    if (groupPriceUpdate) body.groupPriceUpdate = groupPriceUpdate;
+  } catch (err) {
+    console.error("product group price apply failed:", err?.message || err);
+    body.groupPriceUpdate = { updated: 0, error: err?.message || "Failed" };
+  }
+  return res.json(body);
+}
 // Create
 exports.createProduct = async (req, res) => {
   try {
@@ -64,6 +96,7 @@ exports.getProducts = async (req, res) => {
       expiryStart,
       expiryEnd,
       updatedBy,
+      primaryOnly,
     } = req.query;
 
     // Build filter as $and of all conditions
@@ -192,6 +225,12 @@ exports.getProducts = async (req, res) => {
     // Updated by
     if (updatedBy) andConditions.push({ updatedBy: String(updatedBy) });
 
+    // Main product of a product group (price changes flow to the other packs)
+    if (String(primaryOnly || "").toUpperCase() === "YES") {
+      const primaryIds = await ProductGroup.distinct("mainProduct");
+      andConditions.push({ _id: { $in: primaryIds } });
+    }
+
     const filter = andConditions.length ? { $and: andConditions } : {};
     const sort = { updatedAt: -1 };
 
@@ -200,8 +239,18 @@ exports.getProducts = async (req, res) => {
       Product.countDocuments(filter),
     ]);
 
+    const primaryOnPage = await ProductGroup.find({
+      mainProduct: { $in: products.map((p) => p._id) },
+    }).distinct("mainProduct");
+    const primarySet = new Set(primaryOnPage.map((id) => String(id)));
+    const data = products.map((product) => {
+      const row = product.toObject();
+      row.isGroupPrimary = primarySet.has(String(product._id));
+      return row;
+    });
+
     res.status(200).json({
-      data: products,
+      data,
       total,
       page,
       limit,
@@ -259,10 +308,12 @@ exports.updateProduct = async (req, res) => {
         });
         const cleared = await Product.findById(req.params.id);
         if (!cleared) return res.status(404).json({ error: "Product not found" });
-        return res.json(cleared);
+        return sendProduct(res, cleared, req);
       }
       updateData.minStock = parsed;
     }
+
+    delete updateData.groupPriceUpdate;
 
     const updated = await Product.findByIdAndUpdate(req.params.id, updateData, {
       new: true,
@@ -270,7 +321,7 @@ exports.updateProduct = async (req, res) => {
     });
 
     if (!updated) return res.status(404).json({ error: "Product not found" });
-    res.json(updated);
+    return sendProduct(res, updated, req);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -292,11 +343,19 @@ exports.deleteProduct = async (req, res) => {
     await permanentDeleteMany("productstats", statsIds, deletedBy);
     await permanentDeleteById("products", productId, deletedBy);
 
+    let groupsRemoved = 0;
+    try {
+      const detached = await detachProductFromGroups(productId);
+      groupsRemoved = detached.groupsRemoved || 0;
+    } catch (detachErr) {
+      console.error("product group detach failed:", detachErr?.message || detachErr);
+    }
+
     res.json({
       message: "Product permanently deleted from local and production",
       deletedBy,
       deletedAt: new Date(),
-      cascaded: { productstats: statsIds.length },
+      cascaded: { productstats: statsIds.length, productGroups: groupsRemoved },
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
