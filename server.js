@@ -159,7 +159,7 @@ const startServer = async () => {
       );
     });
   } catch (err) {
-    console.error("❌ Startup error:", err.message);
+    console.error('❌ Startup error:', err?.stack || err);
     process.exit(1); // Stop app if DB fails
   }
 };
