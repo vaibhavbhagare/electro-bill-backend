@@ -1,3 +1,9 @@
+const buffer = require("node:buffer");
+const SlowBuffer = buffer["SlowBuffer"];
+if (!SlowBuffer) {
+  buffer["SlowBuffer"] = buffer.Buffer;
+}
+
 const express = require("express");
 const mongoose = require("mongoose");
 const dotenv = require("dotenv");
