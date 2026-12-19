@@ -1,0 +1,4 @@
+name = "my-node-app"
+main = "server.js"
+compatibility_date = "2026-12-19"
+compatibility_flags = ["nodejs_compat"]
